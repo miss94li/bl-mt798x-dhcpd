@@ -2,9 +2,9 @@
 
 # Build-branch hook: apply the Redmi AX6000 WS2812B blue U-Boot indicator.
 # The patch is kept separate so the upstream source remains easy to audit.
-if [ "${BOARD:-}" = "redmi_ax6000" ] && [ -f "./ax6000-blue-led.patch" ]; then
+if [ "${BOARD:-}" = "redmi_ax6000" ] && [ -f "./0001-mt7986-add-Redmi-AX6000-U-Boot-blue-LED-blink.patch" ]; then
 	echo "[INFO] Applying Redmi AX6000 U-Boot blue LED indicator patch"
-	git apply ./ax6000-blue-led.patch
+	git apply ./0001-mt7986-add-Redmi-AX6000-U-Boot-blue-LED-blink.patch
 fi
 #===============================================================================
 # build.sh - Main build script for MediaTek MT798x platforms (ATF + U-Boot)
