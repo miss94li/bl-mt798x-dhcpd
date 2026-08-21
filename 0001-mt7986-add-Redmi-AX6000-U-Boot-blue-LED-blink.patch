@@ -1,27 +1,5 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: miss94li <miss94li@users.noreply.github.com>
-Date: Sat, 22 Aug 2026 06:06:33 +0800
-Subject: [PATCH] mt7986: add Redmi AX6000 U-Boot blue LED blink
-
----
- .../arch/arm/dts/mt7986a-redmi-ax6000.dts     |  37 ++++
- .../configs-fit/mt7986_redmi_ax6000_defconfig |   1 +
- .../mt7986_redmi_ax6000-512m_defconfig        |   3 +-
- ...6_redmi_ax6000-512m_multi_layout_defconfig |   3 +-
- .../mt7986_redmi_ax6000_defconfig             |   3 +-
- ...mt7986_redmi_ax6000_multi_layout_defconfig |   3 +-
- .../mt7986_redmi_ax6000-512m_defconfig        |   3 +-
- ...6_redmi_ax6000-512m_multi_layout_defconfig |   3 +-
- .../configs/mt7986_redmi_ax6000_defconfig     |   3 +-
- ...mt7986_redmi_ax6000_multi_layout_defconfig |   3 +-
- uboot-mtk-20250711/drivers/led/Kconfig        |   7 +
- uboot-mtk-20250711/drivers/led/Makefile       |   1 +
- .../drivers/led/led_ws2812_spi.c              | 188 ++++++++++++++++++
- 13 files changed, 250 insertions(+), 8 deletions(-)
- create mode 100644 uboot-mtk-20250711/drivers/led/led_ws2812_spi.c
-
 diff --git a/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts b/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts
-index 82a44100..788604ff 100644
+index 82a44100..31195f54 100644
 --- a/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts
 +++ b/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts
 @@ -84,6 +84,13 @@
@@ -38,7 +16,7 @@ index 82a44100..788604ff 100644
  	spi_flash_pins: spi0-pins-func-1 {
  		mux {
  			function = "flash";
-@@ -104,6 +111,36 @@
+@@ -104,6 +111,43 @@
  	};
  };
  
@@ -55,12 +33,19 @@ index 82a44100..788604ff 100644
 +				 <&topckgen CLK_TOP_SPIM_MST_SEL>;
 +	clock-names = "sel-clk", "spi-clk";
 +	status = "okay";
++	must_tx;
++	enhance_timing;
++	dma_ext;
++	ipm_design;
++	support_quad;
++	tick_dly = <2>;
++	sample_sel = <0>;
 +
 +	led-controller@0 {
-+		compatible = "worldsemi,ws2812b-spi";
++		compatible = "xiaomi,HM0807A";
 +		reg = <0>;
 +		spi-max-frequency = <3000000>;
-+		num-pixels = <2>;
++		chip-num = <5>;
 +
 +		led@0 {
 +			reg = <0>;
@@ -240,23 +225,23 @@ index e0fbbe74..09a5d69d 100644
 \ No newline at end of file
 +# CONFIG_MMC is not set
 diff --git a/uboot-mtk-20250711/drivers/led/Kconfig b/uboot-mtk-20250711/drivers/led/Kconfig
-index c98cbf92..803804f7 100644
+index c98cbf92..32aab8a2 100644
 --- a/uboot-mtk-20250711/drivers/led/Kconfig
 +++ b/uboot-mtk-20250711/drivers/led/Kconfig
-@@ -123,6 +123,13 @@ config SPL_LED
- config LED_GPIO
- 	bool "LED support for GPIO-connected LEDs"
- 	depends on LED && DM_GPIO
-+
+@@ -129,6 +129,13 @@ config LED_GPIO
+ 	  The GPIO driver must used driver model. LEDs are configured using
+ 	  the device tree.
+ 
 +config LED_WS2812_SPI
 +	bool "LED support for SPI-connected WS2812 LEDs"
 +	depends on LED && DM_SPI && POLLER
 +	help
-+	  Enable a small WS2812/NeoPixel driver using a 3 MHz SPI bus.
-+	  This is used by the Redmi AX6000 boot-status indicator.
- 	help
- 	  Enable support for LEDs which are connected to GPIO lines. These
- 	  GPIOs may be on the SoC or some other device which provides GPIOs.
++	  Enable the Xiaomi HM0807A/WS2812-compatible status LED using a
++	  3 MHz SPI bus. This is used by the Redmi AX6000 boot indicator.
++
+ config SPL_LED_GPIO
+ 	bool "LED support for GPIO-connected LEDs in SPL"
+         depends on SPL_LED && SPL_DM_GPIO
 diff --git a/uboot-mtk-20250711/drivers/led/Makefile b/uboot-mtk-20250711/drivers/led/Makefile
 index 996753b8..cb8432cb 100644
 --- a/uboot-mtk-20250711/drivers/led/Makefile
@@ -270,22 +255,22 @@ index 996753b8..cb8432cb 100644
  obj-$(CONFIG_LED_LP5562) += led_lp5562.o
 diff --git a/uboot-mtk-20250711/drivers/led/led_ws2812_spi.c b/uboot-mtk-20250711/drivers/led/led_ws2812_spi.c
 new file mode 100644
-index 00000000..4cd0e472
+index 00000000..f393c6af
 --- /dev/null
 +++ b/uboot-mtk-20250711/drivers/led/led_ws2812_spi.c
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,198 @@
 +// SPDX-License-Identifier: GPL-2.0+
-+/* Minimal SPI-driven WS2812 boot-status LED for the Redmi AX6000. */
++/* SPI-driven HM0807A/WS2812 boot-status LED for the Redmi AX6000. */
 +
 +#include <dm.h>
 +#include <errno.h>
 +#include <led.h>
 +#include <poller.h>
 +#include <spi.h>
++#include <spi-mem.h>
 +#include <time.h>
 +
 +#define WS2812_MAX_PIXELS 8
-+#define WS2812_RESET_BYTES 24
 +
 +struct ws2812_priv {
 +	struct poller_struct poller;
@@ -317,8 +302,10 @@ index 00000000..4cd0e472
 +	struct udevice *ws = dev->parent;
 +	struct ws2812_priv *priv = dev_get_priv(ws);
 +	struct spi_slave *slave = dev_get_parent_priv(ws);
-+	u8 data[WS2812_MAX_PIXELS * 9 + WS2812_RESET_BYTES] = { 0 };
++	u8 data[WS2812_MAX_PIXELS * 9] = { 0 };
++	struct spi_mem_op op;
 +	unsigned int bitpos = 0;
++	unsigned int bytes;
 +	unsigned int i;
 +	int ret;
 +
@@ -329,12 +316,19 @@ index 00000000..4cd0e472
 +		ws2812_encode_byte(on ? 0x30 : 0, data, &bitpos);
 +	}
 +
-+	ret = spi_claim_bus(slave);
-+	if (ret)
-+		return ret;
-+	ret = dm_spi_xfer(ws, sizeof(data) * 8, data, NULL,
-+			  SPI_XFER_BEGIN | SPI_XFER_END);
-+	spi_release_bus(slave);
++	bytes = priv->pixels * 9;
++	/*
++	 * MediaTek's IPM SPI driver has no generic xfer() implementation,
++	 * but its SPI-memory path can transmit the same continuous byte stream.
++	 * Treat byte zero as the command phase and the remainder as output data;
++	 * IPM non-idle mode keeps the waveform continuous between both phases.
++	 */
++	op = (struct spi_mem_op)SPI_MEM_OP(
++		SPI_MEM_OP_CMD(data[0], 1),
++		SPI_MEM_OP_NO_ADDR,
++		SPI_MEM_OP_NO_DUMMY,
++		SPI_MEM_OP_DATA_OUT(bytes - 1, data + 1, 1));
++	ret = spi_mem_exec_op(slave, &op);
 +	if (!ret)
 +		priv->lit = on;
 +
@@ -443,13 +437,14 @@ index 00000000..4cd0e472
 +{
 +	struct ws2812_priv *priv = dev_get_priv(dev);
 +
-+	priv->pixels = dev_read_u32_default(dev, "num-pixels", 1);
++	priv->pixels = dev_read_u32_default(dev, "chip-num", 5);
 +	if (!priv->pixels || priv->pixels > WS2812_MAX_PIXELS)
 +		return -EINVAL;
 +	return 0;
 +}
 +
 +static const struct udevice_id ws2812_ids[] = {
++	{ .compatible = "xiaomi,HM0807A" },
 +	{ .compatible = "worldsemi,ws2812b-spi" },
 +	{ }
 +};
