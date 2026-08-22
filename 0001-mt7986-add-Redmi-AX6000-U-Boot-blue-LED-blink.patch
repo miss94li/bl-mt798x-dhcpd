@@ -1,8 +1,8 @@
 diff --git a/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts b/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts
-index 82a44100..31195f54 100644
+index 82a44100..386f6fa1 100644
 --- a/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts
 +++ b/uboot-mtk-20250711/arch/arm/dts/mt7986a-redmi-ax6000.dts
-@@ -84,6 +84,13 @@
+@@ -84,6 +84,31 @@
  };
  
  &pio {
@@ -11,12 +11,30 @@ index 82a44100..31195f54 100644
 +			function = "spi";
 +			groups = "spi1_2";
 +		};
++
++		clk {
++			pins = "SPI1_CLK";
++			drive-strength = <MTK_DRIVE_8mA>;
++			bias-pull-down = <MTK_PUPD_SET_R1R0_00>;
++		};
++
++		conf-pu {
++			pins = "SPI1_CS";
++			drive-strength = <MTK_DRIVE_8mA>;
++			bias-pull-up = <MTK_PUPD_SET_R1R0_00>;
++		};
++
++		conf-pd {
++			pins = "SPI1_MOSI", "SPI1_MISO";
++			drive-strength = <MTK_DRIVE_8mA>;
++			bias-pull-down = <MTK_PUPD_SET_R1R0_00>;
++		};
 +	};
 +
  	spi_flash_pins: spi0-pins-func-1 {
  		mux {
  			function = "flash";
-@@ -104,6 +111,43 @@
+@@ -104,6 +129,37 @@
  	};
  };
  
@@ -37,29 +55,64 @@ index 82a44100..31195f54 100644
 +	enhance_timing;
 +	dma_ext;
 +	ipm_design;
-+	support_quad;
-+	tick_dly = <2>;
++	tick_dly = <1>;
 +	sample_sel = <0>;
 +
-+	led-controller@0 {
++	miwifi-one-wire-led@0 {
 +		compatible = "xiaomi,HM0807A";
 +		reg = <0>;
 +		spi-max-frequency = <3000000>;
-+		chip-num = <5>;
-+
-+		led@0 {
-+			reg = <0>;
-+			label = "blue:uboot";
-+			default-state = "on";
-+			linux,default-trigger = "pattern";
-+			blink-period-ms = <200>;
-+		};
++		label = "system";
++		default-state = "on";
++		linux,default-trigger = "pattern";
++		blink-period-ms = <200>;
 +	};
 +};
 +
  &spi0 {
  	#address-cells = <1>;
  	#size-cells = <0>;
+diff --git a/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c b/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
+index 80c890fa..26239707 100644
+--- a/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
++++ b/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
+@@ -6,6 +6,9 @@
+ 
+ #include <asm/io.h>
+ #include <asm/global_data.h>
++#include <dm.h>
++#include <led.h>
++#include <stdio.h>
+ #include <linux/sizes.h>
+ #include <linux/types.h>
+ 
+@@ -13,6 +16,26 @@ DECLARE_GLOBAL_DATA_PTR;
+ 
+ int board_init(void)
+ {
++#if defined(CONFIG_LED) && defined(CONFIG_LED_BLINK)
++	struct udevice *led;
++	int ret;
++
++	if (of_machine_is_compatible("mt7986-redmi-ax6000")) {
++		ret = led_get_by_label("system", &led);
++		if (ret) {
++			printf("AX6000 LED: probe failed (%d)\n", ret);
++			return 0;
++		}
++
++		ret = led_set_period(led, 200);
++		if (!ret)
++			ret = led_set_state(led, LEDST_BLINK);
++		if (ret)
++			printf("AX6000 LED: blink start failed (%d)\n", ret);
++		else
++			printf("AX6000 LED: blue fast blink started\n");
++	}
++#endif
+ 	return 0;
+ }
+ 
 diff --git a/uboot-mtk-20250711/configs-fit/mt7986_redmi_ax6000_defconfig b/uboot-mtk-20250711/configs-fit/mt7986_redmi_ax6000_defconfig
 index 43487262..a4f5cdc2 100644
 --- a/uboot-mtk-20250711/configs-fit/mt7986_redmi_ax6000_defconfig
@@ -255,10 +308,10 @@ index 996753b8..cb8432cb 100644
  obj-$(CONFIG_LED_LP5562) += led_lp5562.o
 diff --git a/uboot-mtk-20250711/drivers/led/led_ws2812_spi.c b/uboot-mtk-20250711/drivers/led/led_ws2812_spi.c
 new file mode 100644
-index 00000000..f393c6af
+index 00000000..b5474c87
 --- /dev/null
 +++ b/uboot-mtk-20250711/drivers/led/led_ws2812_spi.c
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,182 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/* SPI-driven HM0807A/WS2812 boot-status LED for the Redmi AX6000. */
 +
@@ -274,7 +327,8 @@ index 00000000..f393c6af
 +
 +struct ws2812_priv {
 +	struct poller_struct poller;
-+	struct udevice *led;
++	struct udevice *dev;
++	struct spi_slave *slave;
 +	u32 pixels;
 +	u32 period_ms;
 +	u64 next_event;
@@ -299,9 +353,7 @@ index 00000000..f393c6af
 +
 +static int ws2812_write(struct udevice *dev, bool on)
 +{
-+	struct udevice *ws = dev->parent;
-+	struct ws2812_priv *priv = dev_get_priv(ws);
-+	struct spi_slave *slave = dev_get_parent_priv(ws);
++	struct ws2812_priv *priv = dev_get_priv(dev);
 +	u8 data[WS2812_MAX_PIXELS * 9] = { 0 };
 +	struct spi_mem_op op;
 +	unsigned int bitpos = 0;
@@ -309,26 +361,25 @@ index 00000000..f393c6af
 +	unsigned int i;
 +	int ret;
 +
-+	/* WS2812 uses GRB byte order; 0x30 gives a visible, modest blue. */
++	/* WS2812 uses GRB byte order; use full blue while validating hardware. */
 +	for (i = 0; i < priv->pixels; i++) {
 +		ws2812_encode_byte(0, data, &bitpos);
 +		ws2812_encode_byte(0, data, &bitpos);
-+		ws2812_encode_byte(on ? 0x30 : 0, data, &bitpos);
++		ws2812_encode_byte(on ? 0xff : 0, data, &bitpos);
 +	}
 +
 +	bytes = priv->pixels * 9;
 +	/*
-+	 * MediaTek's IPM SPI driver has no generic xfer() implementation,
-+	 * but its SPI-memory path can transmit the same continuous byte stream.
-+	 * Treat byte zero as the command phase and the remainder as output data;
-+	 * IPM non-idle mode keeps the waveform continuous between both phases.
++	 * Match Xiaomi's stock U-Boot HM0807A operation exactly: a zero command
++	 * byte followed by all 45 bytes (five RGB chips) as the data phase.
++	 * MediaTek IPM accounts for the command separately from packet length.
 +	 */
 +	op = (struct spi_mem_op)SPI_MEM_OP(
-+		SPI_MEM_OP_CMD(data[0], 1),
++		SPI_MEM_OP_CMD(0, 1),
 +		SPI_MEM_OP_NO_ADDR,
 +		SPI_MEM_OP_NO_DUMMY,
-+		SPI_MEM_OP_DATA_OUT(bytes - 1, data + 1, 1));
-+	ret = spi_mem_exec_op(slave, &op);
++		SPI_MEM_OP_DATA_OUT(bytes, data, 1));
++	ret = spi_mem_exec_op(priv->slave, &op);
 +	if (!ret)
 +		priv->lit = on;
 +
@@ -343,13 +394,13 @@ index 00000000..f393c6af
 +
 +	if (priv->state != LEDST_BLINK || now < priv->next_event)
 +		return;
-+	ws2812_write(priv->led, !priv->lit);
++	ws2812_write(priv->dev, !priv->lit);
 +	priv->next_event = now + priv->period_ms;
 +}
 +
 +static int ws2812_set_state(struct udevice *dev, enum led_state_t state)
 +{
-+	struct ws2812_priv *priv = dev_get_priv(dev->parent);
++	struct ws2812_priv *priv = dev_get_priv(dev);
 +
 +	switch (state) {
 +	case LEDST_OFF:
@@ -363,8 +414,8 @@ index 00000000..f393c6af
 +		return ws2812_write(dev, !priv->lit);
 +	case LEDST_BLINK:
 +		priv->state = state;
-+		priv->next_event = 0;
-+		return 0;
++		priv->next_event = timer_get_us() / 1000 + priv->period_ms;
++		return ws2812_write(dev, true);
 +	default:
 +		return -ENOSYS;
 +	}
@@ -372,14 +423,14 @@ index 00000000..f393c6af
 +
 +static enum led_state_t ws2812_get_state(struct udevice *dev)
 +{
-+	struct ws2812_priv *priv = dev_get_priv(dev->parent);
++	struct ws2812_priv *priv = dev_get_priv(dev);
 +
 +	return priv->state;
 +}
 +
 +static int ws2812_set_period(struct udevice *dev, int period_ms)
 +{
-+	struct ws2812_priv *priv = dev_get_priv(dev->parent);
++	struct ws2812_priv *priv = dev_get_priv(dev);
 +
 +	priv->period_ms = dev_read_u32_default(dev, "blink-period-ms",
 +					       period_ms);
@@ -388,9 +439,17 @@ index 00000000..f393c6af
 +
 +static int ws2812_led_probe(struct udevice *dev)
 +{
-+	struct ws2812_priv *priv = dev_get_priv(dev->parent);
++	struct ws2812_priv *priv = dev_get_priv(dev);
 +
-+	priv->led = dev;
++	priv->dev = dev;
++	priv->slave = dev_get_parent_priv(dev);
++	if (!priv->slave)
++		return -ENODEV;
++
++	priv->pixels = dev_read_u32_default(dev, "chip-num", 5);
++	if (!priv->pixels || priv->pixels > WS2812_MAX_PIXELS)
++		return -EINVAL;
++
 +	priv->state = LEDST_OFF;
 +	priv->period_ms = 200;
 +	if (!priv->registered) {
@@ -403,7 +462,7 @@ index 00000000..f393c6af
 +
 +static int ws2812_led_remove(struct udevice *dev)
 +{
-+	struct ws2812_priv *priv = dev_get_priv(dev->parent);
++	struct ws2812_priv *priv = dev_get_priv(dev);
 +
 +	priv->state = LEDST_OFF;
 +	ws2812_write(dev, false);
@@ -420,29 +479,6 @@ index 00000000..f393c6af
 +	.set_period = ws2812_set_period,
 +};
 +
-+U_BOOT_DRIVER(ws2812_spi_led) = {
-+	.name = "ws2812_spi_led",
-+	.id = UCLASS_LED,
-+	.ops = &ws2812_led_ops,
-+	.probe = ws2812_led_probe,
-+	.remove = ws2812_led_remove,
-+};
-+
-+static int ws2812_bind(struct udevice *parent)
-+{
-+	return led_bind_generic(parent, "ws2812_spi_led");
-+}
-+
-+static int ws2812_probe(struct udevice *dev)
-+{
-+	struct ws2812_priv *priv = dev_get_priv(dev);
-+
-+	priv->pixels = dev_read_u32_default(dev, "chip-num", 5);
-+	if (!priv->pixels || priv->pixels > WS2812_MAX_PIXELS)
-+		return -EINVAL;
-+	return 0;
-+}
-+
 +static const struct udevice_id ws2812_ids[] = {
 +	{ .compatible = "xiaomi,HM0807A" },
 +	{ .compatible = "worldsemi,ws2812b-spi" },
@@ -451,9 +487,10 @@ index 00000000..f393c6af
 +
 +U_BOOT_DRIVER(ws2812_spi) = {
 +	.name = "ws2812_spi",
-+	.id = UCLASS_NOP,
++	.id = UCLASS_LED,
 +	.of_match = ws2812_ids,
-+	.bind = ws2812_bind,
-+	.probe = ws2812_probe,
++	.ops = &ws2812_led_ops,
++	.probe = ws2812_led_probe,
++	.remove = ws2812_led_remove,
 +	.priv_auto = sizeof(struct ws2812_priv),
 +};
