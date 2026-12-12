@@ -23,15 +23,15 @@ int board_init(void)
 	if (of_machine_is_compatible("mt7986-redmi-ax6000")) {
 		ret = led_get_by_label("system", &led);
 		if (ret) {
-			printf("AX6000 LED v4: SPI1 probe failed (%d)\n", ret);
+			printf("AX6000 LED v5: SPI1 probe failed (%d)\n", ret);
 			return 0;
 		}
 
 		ret = led_set_state(led, LEDST_ON);
 		if (ret)
-			printf("AX6000 LED v4: first frame failed (%d)\n", ret);
+			printf("AX6000 LED v5: first frame failed (%d)\n", ret);
 		else
-			printf("AX6000 LED v4: blue frame sent on SPI1\n");
+			printf("AX6000 LED v5: dual blue frame sent on SPI1\n");
 	}
 #endif
 	return 0;

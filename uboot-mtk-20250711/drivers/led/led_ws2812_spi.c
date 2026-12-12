@@ -26,10 +26,10 @@ static int ws2812_set_state(struct udevice *dev, enum led_state_t state)
 		return -ENOSYS;
 
 	/* Each RGB byte is either eight 100 pulses or eight 110 pulses.
-	 * Only drive blue on pixel 0 (status). Pixel 1 (network) stays off.
+	 * Blue is the third byte of each pixel. Update both in one transfer.
 	 */
 	for (i = 0; i < NUM_PIXELS * 3; i++) {
-		bool high = i == 2 && state == LEDST_ON;
+		bool high = (i % 3 == 2) && state == LEDST_ON;
 
 		*out++ = high ? 0xdb : 0x92;
 		*out++ = high ? 0x6d : 0x49;

@@ -231,10 +231,10 @@ int start_web_failsafe(void)
 	if (!led_ret)
 		led_ret = led_set_state(status_led, LEDST_ON);
 	if (led_ret) {
-		printf("AX6000 LED v4: web LED unavailable (%d)\n", led_ret);
+		printf("AX6000 LED v5: web LED unavailable (%d)\n", led_ret);
 		status_led = NULL;
 	} else {
-		printf("AX6000 LED v4: web blink 150 ms\n");
+		printf("AX6000 LED v5: dual web blink 150 ms\n");
 	}
 	last_toggle = get_timer(0);
 #endif
@@ -246,7 +246,7 @@ int start_web_failsafe(void)
 		if (status_led && get_timer(last_toggle) >= 150) {
 			led_ret = led_set_state(status_led, LEDST_TOGGLE);
 			if (led_ret) {
-				printf("AX6000 LED v4: toggle failed (%d)\n", led_ret);
+				printf("AX6000 LED v5: toggle failed (%d)\n", led_ret);
 				status_led = NULL;
 			}
 			last_toggle = get_timer(0);
