@@ -344,7 +344,12 @@ static const struct mtk_parent infra_spi0_parents[] = {
 
 static const struct mtk_parent infra_spi1_parents[] = {
 	TOP_PARENT(CLK_TOP_I2C_SEL),
+#ifdef CONFIG_LED_WS2812_SPI
+	/* SPI1 uses the dedicated SPI master mux on the AX6000. */
+	TOP_PARENT(CLK_TOP_SPIM_MST_SEL)
+#else
 	TOP_PARENT(CLK_TOP_SPINFI_SEL)
+#endif
 };
 
 static const struct mtk_parent infra_pwm_bsel_parents[] = {

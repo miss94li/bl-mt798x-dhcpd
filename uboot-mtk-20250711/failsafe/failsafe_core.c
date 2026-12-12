@@ -35,6 +35,10 @@
 #include <u-boot/schedule.h>
 #include <vsprintf.h>
 #include <failsafe/fw_type.h>
+#ifdef CONFIG_LED_WS2812_SPI
+#include <led.h>
+#include <time.h>
+#endif
 
 #include "../board/mediatek/common/boot_helper.h"
 #include <failsafe/internal.h>
@@ -101,6 +105,11 @@ void failsafe_notify_network_cmd_done(void)
 int start_web_failsafe(void)
 {
 	struct httpd_instance *inst;
+#ifdef CONFIG_LED_WS2812_SPI
+	struct udevice *status_led = NULL;
+	ulong last_toggle;
+	int led_ret;
+#endif
 
 	inst = httpd_find_instance(80);
 	if (inst)
@@ -217,9 +226,32 @@ int start_web_failsafe(void)
 	 * poll-loop level, safely outside the callback chain, and also
 	 * re-register the DHCP handler that net_clear_handlers() removed.
 	 */
+#ifdef CONFIG_LED_WS2812_SPI
+	led_ret = led_get_by_label("system", &status_led);
+	if (!led_ret)
+		led_ret = led_set_state(status_led, LEDST_ON);
+	if (led_ret) {
+		printf("AX6000 LED v4: web LED unavailable (%d)\n", led_ret);
+		status_led = NULL;
+	} else {
+		printf("AX6000 LED v4: web blink 150 ms\n");
+	}
+	last_toggle = get_timer(0);
+#endif
 	printf("[FAILSAFE] entering poll loop, done_flag=%d\n", mtk_tcp_done_flag);
 	while (!ctrlc() && !mtk_tcp_done_flag && !auto_action_pending) {
 		bool need_poll = failsafe_httpd_running;
+
+#ifdef CONFIG_LED_WS2812_SPI
+		if (status_led && get_timer(last_toggle) >= 150) {
+			led_ret = led_set_state(status_led, LEDST_TOGGLE);
+			if (led_ret) {
+				printf("AX6000 LED v4: toggle failed (%d)\n", led_ret);
+				status_led = NULL;
+			}
+			last_toggle = get_timer(0);
+		}
+#endif
 
 #ifdef CONFIG_MTK_DHCPD
 		need_poll = need_poll || mtk_dhcpd_is_running();
@@ -284,6 +316,11 @@ int start_web_failsafe(void)
 
 		schedule();
 	}
+
+#ifdef CONFIG_LED_WS2812_SPI
+	if (status_led)
+		led_set_state(status_led, LEDST_OFF);
+#endif
 
 	/*
 	 * Stop services in correct order: DNSD first, then DHCPD.

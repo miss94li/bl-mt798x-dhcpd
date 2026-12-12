@@ -6,6 +6,9 @@
 
 #include <asm/io.h>
 #include <asm/global_data.h>
+#include <dm.h>
+#include <led.h>
+#include <stdio.h>
 #include <linux/sizes.h>
 #include <linux/types.h>
 
@@ -13,6 +16,24 @@ DECLARE_GLOBAL_DATA_PTR;
 
 int board_init(void)
 {
+#ifdef CONFIG_LED_WS2812_SPI
+	struct udevice *led;
+	int ret;
+
+	if (of_machine_is_compatible("mt7986-redmi-ax6000")) {
+		ret = led_get_by_label("system", &led);
+		if (ret) {
+			printf("AX6000 LED v4: SPI1 probe failed (%d)\n", ret);
+			return 0;
+		}
+
+		ret = led_set_state(led, LEDST_ON);
+		if (ret)
+			printf("AX6000 LED v4: first frame failed (%d)\n", ret);
+		else
+			printf("AX6000 LED v4: blue frame sent on SPI1\n");
+	}
+#endif
 	return 0;
 }
 
