@@ -101,7 +101,7 @@ void failsafe_notify_network_cmd_done(void)
 
 #ifdef CONFIG_LED_WS2812_SPI
 /* Half-periods: waiting for an upgrade vs. safe to reboot. */
-#define WEB_WAIT_MS 400
+#define WEB_WAIT_MS 500
 #define WEB_READY_MS 100
 
 static struct udevice *status_led;
@@ -117,7 +117,7 @@ void failsafe_led_ready(bool ready)
 	reboot_ready = ready;
 	completed_upload = upload_id;
 	if (ready)
-		printf("AX6000 LED v6: write complete, dual blink 100 ms\n");
+		printf("AX6000 LED v7: write complete, dual blink 100 ms\n");
 	/* Start the new interval on the next scheduled call. */
 	last_toggle = get_timer(0) - (ready ? WEB_READY_MS : WEB_WAIT_MS);
 }
@@ -135,7 +135,7 @@ static void web_led_tick(struct cyclic_info *timer)
 	last_toggle = get_timer(0);
 	ret = led_set_state(status_led, LEDST_TOGGLE);
 	if (ret) {
-		printf("AX6000 LED v6: toggle failed (%d)\n", ret);
+		printf("AX6000 LED v7: toggle failed (%d)\n", ret);
 		status_led = NULL;
 	}
 }
@@ -274,10 +274,10 @@ int start_web_failsafe(void)
 	if (!led_ret)
 		led_ret = led_set_state(status_led, LEDST_ON);
 	if (led_ret) {
-		printf("AX6000 LED v6: web LED unavailable (%d)\n", led_ret);
+		printf("AX6000 LED v7: web LED unavailable (%d)\n", led_ret);
 		status_led = NULL;
 	} else {
-		printf("AX6000 LED v6: dual web blink 400 ms\n");
+		printf("AX6000 LED v7: dual web blink 500 ms\n");
 		last_toggle = get_timer(0);
 		/* Serviced by both the web loop and SPI-NAND page operations. */
 		cyclic_register(&web_led_timer, web_led_tick, 1000, "ax6000-led");
