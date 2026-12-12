@@ -103,13 +103,14 @@ static void failsafe_prepare_mtd_layout(void)
 	env_set("mtdparts", NULL);
 }
 
-static void failsafe_save_mtd_layout(void)
+static int failsafe_save_mtd_layout(void)
 {
 	const char *env_layout, *legacy_layout;
 	bool need_save = false;
+	int ret;
 
 	if (!mtd_layout_save_pending)
-		return;
+		return 0;
 
 	env_layout = env_get("mtd_layout");
 	legacy_layout = env_get("mtd_layout_label");
@@ -136,15 +137,17 @@ static void failsafe_save_mtd_layout(void)
 
 	if (!need_save) {
 		mtd_layout_save_pending = false;
-		return;
+		return 0;
 	}
 
-	if (!env_save())
+	ret = env_save();
+	if (!ret)
 		printf("httpd: saved mtd layout: %s\n", mtd_layout_label);
 	else
 		printf("Warning: failed to save mtd layout env\n");
 
 	mtd_layout_save_pending = false;
+	return ret;
 }
 
 static void append_mtdlayout_label(char *buf, size_t size, const char *label)
@@ -213,6 +216,9 @@ void upload_handler(enum httpd_uri_handler_status status,
 	if (status != HTTP_CB_NEW)
 		return;
 
+#ifdef CONFIG_LED_WS2812_SPI
+	failsafe_led_ready(false);
+#endif
 	response->status = HTTP_RESP_STD;
 	response->info.code = 200;
 	response->info.connection_close = 1;
@@ -330,6 +336,10 @@ struct flashing_status {
 	char buf[4096];
 	int ret;
 	int body_sent;
+#ifdef CONFIG_LED_WS2812_SPI
+	bool wrote_firmware;
+	u32 write_id;
+#endif
 };
 
 void result_handler(enum httpd_uri_handler_status status,
@@ -340,6 +350,9 @@ void result_handler(enum httpd_uri_handler_status status,
 	u32 size;
 
 	if (status == HTTP_CB_NEW) {
+#ifdef CONFIG_LED_WS2812_SPI
+		failsafe_led_ready(false);
+#endif
 		st = calloc(1, sizeof(*st));
 		if (!st) {
 			response->info.code = 500;
@@ -382,9 +395,15 @@ void result_handler(enum httpd_uri_handler_status status,
 #endif
 			if (fw_type == FW_TYPE_INITRD)
 				st->ret = 0;
-			else
+			else {
 				st->ret = failsafe_write_image(upload_data,
 							       upload_size, fw_type);
+#ifdef CONFIG_LED_WS2812_SPI
+				st->wrote_firmware = !st->ret &&
+					(fw_type == FW_TYPE_FW || fw_type == FW_TYPE_FIP);
+				st->write_id = upload_id;
+#endif
+			}
 #ifdef CONFIG_MEDIATEK_MULTI_MTD_LAYOUT
 			if (st->ret)
 				mtd_layout_save_pending = false;
@@ -407,7 +426,11 @@ void result_handler(enum httpd_uri_handler_status status,
 	}
 
 	if (status == HTTP_CB_CLOSED) {
+		int layout_ret = 0;
+
 		st = response->session_data;
+		if (!st)
+			return;
 
 		upgrade_success = !st->ret;
 		auto_action_pending = upgrade_success &&
@@ -415,7 +438,14 @@ void result_handler(enum httpd_uri_handler_status status,
 
 #ifdef CONFIG_MEDIATEK_MULTI_MTD_LAYOUT
 		if (upgrade_success)
-			failsafe_save_mtd_layout();
+			layout_ret = failsafe_save_mtd_layout();
+#endif
+#ifdef CONFIG_LED_WS2812_SPI
+		/* Only signal a completed flash, never an upload or RAM boot. */
+		if (st->wrote_firmware && st->write_id == upload_id && !layout_ret)
+			failsafe_led_ready(true);
+#else
+		(void)layout_ret;
 #endif
 
 		free(response->session_data);

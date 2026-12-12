@@ -27,6 +27,10 @@ int failsafe_validate_image(const void *data, size_t size,
 int failsafe_write_image(const void *data, size_t size,
 			 failsafe_fw_t fw);
 
+#ifdef CONFIG_LED_WS2812_SPI
+void failsafe_led_ready(bool ready);
+#endif
+
 /**
  * failsafe_notify_network_cmd_done() - signal that a network command finished
  *

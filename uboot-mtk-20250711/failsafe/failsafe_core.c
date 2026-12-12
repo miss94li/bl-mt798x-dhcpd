@@ -36,6 +36,7 @@
 #include <vsprintf.h>
 #include <failsafe/fw_type.h>
 #ifdef CONFIG_LED_WS2812_SPI
+#include <cyclic.h>
 #include <led.h>
 #include <time.h>
 #endif
@@ -98,6 +99,48 @@ void failsafe_notify_network_cmd_done(void)
 	eth_needs_reinit = true;
 }
 
+#ifdef CONFIG_LED_WS2812_SPI
+/* Half-periods: waiting for an upgrade vs. safe to reboot. */
+#define WEB_WAIT_MS 400
+#define WEB_READY_MS 100
+
+static struct udevice *status_led;
+static struct cyclic_info web_led_timer;
+static ulong last_toggle;
+static bool reboot_ready;
+static u32 completed_upload;
+
+void failsafe_led_ready(bool ready)
+{
+	if (ready == reboot_ready)
+		return;
+	reboot_ready = ready;
+	completed_upload = upload_id;
+	if (ready)
+		printf("AX6000 LED v6: write complete, dual blink 100 ms\n");
+	/* Start the new interval on the next scheduled call. */
+	last_toggle = get_timer(0) - (ready ? WEB_READY_MS : WEB_WAIT_MS);
+}
+
+static void web_led_tick(struct cyclic_info *timer)
+{
+	int ret;
+
+	/* HTTP assigns a fresh ID at the start of a new large upload. */
+	if (reboot_ready && completed_upload != upload_id)
+		failsafe_led_ready(false);
+	if (!status_led ||
+	    get_timer(last_toggle) < (reboot_ready ? WEB_READY_MS : WEB_WAIT_MS))
+		return;
+	last_toggle = get_timer(0);
+	ret = led_set_state(status_led, LEDST_TOGGLE);
+	if (ret) {
+		printf("AX6000 LED v6: toggle failed (%d)\n", ret);
+		status_led = NULL;
+	}
+}
+#endif
+
 /* ------------------------------------------------------------------ */
 /*  Main entry: start_web_failsafe()                                   */
 /* ------------------------------------------------------------------ */
@@ -106,8 +149,6 @@ int start_web_failsafe(void)
 {
 	struct httpd_instance *inst;
 #ifdef CONFIG_LED_WS2812_SPI
-	struct udevice *status_led = NULL;
-	ulong last_toggle;
 	int led_ret;
 #endif
 
@@ -227,31 +268,24 @@ int start_web_failsafe(void)
 	 * re-register the DHCP handler that net_clear_handlers() removed.
 	 */
 #ifdef CONFIG_LED_WS2812_SPI
+	reboot_ready = false;
+	status_led = NULL;
 	led_ret = led_get_by_label("system", &status_led);
 	if (!led_ret)
 		led_ret = led_set_state(status_led, LEDST_ON);
 	if (led_ret) {
-		printf("AX6000 LED v5: web LED unavailable (%d)\n", led_ret);
+		printf("AX6000 LED v6: web LED unavailable (%d)\n", led_ret);
 		status_led = NULL;
 	} else {
-		printf("AX6000 LED v5: dual web blink 150 ms\n");
+		printf("AX6000 LED v6: dual web blink 400 ms\n");
+		last_toggle = get_timer(0);
+		/* Serviced by both the web loop and SPI-NAND page operations. */
+		cyclic_register(&web_led_timer, web_led_tick, 1000, "ax6000-led");
 	}
-	last_toggle = get_timer(0);
 #endif
 	printf("[FAILSAFE] entering poll loop, done_flag=%d\n", mtk_tcp_done_flag);
 	while (!ctrlc() && !mtk_tcp_done_flag && !auto_action_pending) {
 		bool need_poll = failsafe_httpd_running;
-
-#ifdef CONFIG_LED_WS2812_SPI
-		if (status_led && get_timer(last_toggle) >= 150) {
-			led_ret = led_set_state(status_led, LEDST_TOGGLE);
-			if (led_ret) {
-				printf("AX6000 LED v5: toggle failed (%d)\n", led_ret);
-				status_led = NULL;
-			}
-			last_toggle = get_timer(0);
-		}
-#endif
 
 #ifdef CONFIG_MTK_DHCPD
 		need_poll = need_poll || mtk_dhcpd_is_running();
@@ -318,8 +352,17 @@ int start_web_failsafe(void)
 	}
 
 #ifdef CONFIG_LED_WS2812_SPI
+	/* Preserve optional auto-reboot, allowing six visible cycles first. */
+	if (status_led && reboot_ready && auto_action_pending) {
+		ulong start = get_timer(0);
+
+		while (status_led && reboot_ready && get_timer(start) < 12 * WEB_READY_MS)
+			schedule();
+	}
+	cyclic_unregister(&web_led_timer);
 	if (status_led)
 		led_set_state(status_led, LEDST_OFF);
+	status_led = NULL;
 #endif
 
 	/*
